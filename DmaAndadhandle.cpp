@@ -2019,13 +2019,13 @@ void DmaAndAdHandle::CleanBufferData()
     data_buf::s_data *p_data;
     p_data = m_dma_info->wavebuffer->get_data();
     while (1) {
-        p_data = m_dma_info->wavebuffer->get_data();
         if(p_data == NULL)
             break;
         else
         {
             m_dma_info->wavebuffer->put_buffer(p_data);
         }
+        p_data = m_dma_info->wavebuffer->get_data();
     }
 }
 
@@ -2649,13 +2649,14 @@ int DmaAndAdHandle::RealtimeHandle(DMAInfo *dma_info)
             m_fpgaI2c.fpga_set_rate(dma_info->spi_hndl, dma_info->params.high_sample.rate);
             dma_info->params.SpeedChangeFlag = 0;
             usleep(400000);
-            clean = dma_info->params.high_sample.rate/2048;
+            clean = (dma_info->params.high_sample.rate+2047)/2048;
             for(clean;clean>0;clean--)
             {
                 flush_frame(dma_info);
             }
         }
-        clean = dma_info->params.high_sample.rate/2048;
+        clean = (dma_info->params.high_sample.rate+2047)/2048;
+        //clean = dma_info->params.high_sample.rate/2048;
         count = clean;
         qDebug("clean:%d,count:%d,IEPECOUNT:%d",clean,count,IEPECOUNT);
         QDateTime currentDateTime = QDateTime::currentDateTime();
@@ -2736,9 +2737,17 @@ int DmaAndAdHandle::RealtimeHandle(DMAInfo *dma_info)
                 type = 0;
             else
                 type = 1;
-            if(type == 2)
-                m_JSONHandle.saveToJsonFileSplit(m_baseArray, m_waveinfo.wavename,m_waveinfo.midname,1);
-            m_JSONHandle.saveToJsonFileSplit(m_baseArray, m_waveinfo.wavename,m_waveinfo.midname,type);
+            if(count == 1)
+            {
+                m_JSONHandle.saveToJsonFileSplit(m_baseArray, m_waveinfo.wavename,m_waveinfo.midname,0);
+                m_JSONHandle.saveToJsonFileSplit(m_baseArray, m_waveinfo.wavename,m_waveinfo.midname,2);
+            }
+            else
+            {
+                if(type == 2)
+                    m_JSONHandle.saveToJsonFileSplit(m_baseArray, m_waveinfo.wavename,m_waveinfo.midname,1);
+                m_JSONHandle.saveToJsonFileSplit(m_baseArray, m_waveinfo.wavename,m_waveinfo.midname,type);
+            }
             m_baseArray = QJsonArray();
         }
     }
