@@ -23,7 +23,7 @@ static const char* USBDISK_DIR = "/var/disk/udisk";
 
 QString  AppConst::s_appDirPath;
 QString  AppConst::s_uploadPath = TMP_DIR;
-QString  AppConst::s_rkVersion = "2.0.5";
+QString  AppConst::s_rkVersion = "2.0.8";
 
 AppConst::AppConst()
 {

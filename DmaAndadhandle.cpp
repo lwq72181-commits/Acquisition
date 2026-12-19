@@ -1779,6 +1779,10 @@ void *DmaAndAdHandle::WaveStore_thread_entry_wrapper(void* obj) {
     return static_cast<DmaAndAdHandle*>(obj)->WaveStore_thread_entry(nullptr);
 }
 
+void *DmaAndAdHandle::RealStore_thread_entry_wrapper(void* obj) {
+    return static_cast<DmaAndAdHandle*>(obj)->RealStore_thread_entry(nullptr);
+}
+
 void *DmaAndAdHandle::TDMHandle_thread_entry_wrapper(void* obj) {
     return static_cast<DmaAndAdHandle*>(obj)->TDMHandle_thread_entry(nullptr);
 }
@@ -2037,22 +2041,35 @@ void *DmaAndAdHandle::TDMHandle_thread_entry(void * arg)
     int count = 0;
     char storemode = 0;
     int IEPECOUNT = 0;
+    int triggerflag = 0;
+    unsigned int catchlen[3] = {0};
+    char storeflag[3]={0};
+    qint64 savetime = 0;
+    QString midtime;
     AppConfig::get("Device/update", mode);
     if((mode>>1)&0x01 == 0x01)
         storemode = 1;
     data_buf::s_data *p_data;
+    int blocklen = 2048*TMD_AQUIST_LENGTH;
     p_data = m_dma_info->wavebuffer->get_data();
     SensorLogManager * l_logManager  = AppService::logManager();
+    m_baseArray = QJsonArray();
+    m_triggerArray = QJsonArray();
+    m_dma_info->checktime = QDateTime::currentDateTime().toSecsSinceEpoch();
+    m_dma_info->startsec[0]=m_dma_info->checktime - (m_dma_info->checktime % m_dma_info->params.index_sample.interval) + m_dma_info->params.index_sample.interval;
+    m_dma_info->startsec[1]=m_dma_info->checktime - (m_dma_info->checktime % m_dma_info->params.low_sample.interval) + m_dma_info->params.low_sample.interval;
+    m_dma_info->startsec[2]=m_dma_info->checktime - (m_dma_info->checktime % m_dma_info->params.high_sample.interval) + m_dma_info->params.high_sample.interval;
+    m_dma_info->startsec[3]=m_dma_info->checktime - (m_dma_info->checktime % m_dma_info->params.long_sample.interval) + m_dma_info->params.long_sample.interval;
     while(1)
     {
         //qDebug("TDMHandle_thread_entry:%d",storemode);
         pos = m_pos%2;
         m_pos++;
         //int *cur = m_bufp[pos];
-        if(m_dma_info->params.IEPE_count>=0&&m_dma_info->params.IEPE_count<25)
+        if(m_dma_info->params.IEPE_count>=0&&m_dma_info->params.IEPE_count<TMD_AQUIST_LENGTH)
             IEPECOUNT = m_dma_info->params.IEPE_count;
         m_storemutex.lock();
-        while (p_data == NULL && count<25) {
+        while (p_data == NULL && count<TMD_AQUIST_LENGTH) {
             //qDebug("TDMHandle_thread_entry");
             m_storecond.wait(&m_storemutex);
             p_data = m_dma_info->wavebuffer->get_data();
@@ -2062,14 +2079,57 @@ void *DmaAndAdHandle::TDMHandle_thread_entry(void * arg)
                 {
                     memcpy(m_bufp[pos][i]+count*2048,p_data->pdata+2048*i,8192);
                 }
+                if(count == 0)
+                {
+                    savetime = p_data->time_stamp;
+                    qint64 diff = abs(savetime-m_dma_info->checktime);
+                    if(diff>200)
+                    {
+                        qDebug("=======time change too large need to change!!!!");
+                        m_dma_info->checktime = QDateTime::currentSecsSinceEpoch();
+                        m_dma_info->triggertime = m_dma_info->checktime+1;
+                        for(int i=0;i<24;i++)
+                            m_dma_info->lasttriggertime[i] = 0;
+                        m_dma_info->startsec[0]=m_dma_info->checktime - (m_dma_info->checktime % m_dma_info->params.index_sample.interval) + m_dma_info->params.index_sample.interval;
+                        m_dma_info->startsec[1]=m_dma_info->checktime - (m_dma_info->checktime % m_dma_info->params.low_sample.interval) + m_dma_info->params.low_sample.interval;
+                        m_dma_info->startsec[2]=m_dma_info->checktime - (m_dma_info->checktime % m_dma_info->params.high_sample.interval) + m_dma_info->params.high_sample.interval;
+                        m_dma_info->startsec[3]=m_dma_info->checktime - (m_dma_info->checktime % m_dma_info->params.long_sample.interval) + m_dma_info->params.long_sample.interval;
+                        qDebug("index perid:%lld,%lld,%lld,%lld",m_dma_info->startsec[0],m_dma_info->startsec[1],m_dma_info->startsec[2],m_dma_info->startsec[3]);
+                        qDebug("interval:%d,%d,%d,%d",m_dma_info->params.index_sample.interval,m_dma_info->params.low_sample.interval\
+                               ,m_dma_info->params.high_sample.interval,m_dma_info->params.long_sample.interval);
+                    }
+                }
                 count++;
             }
         }
         m_storemutex.unlock();
-        //qDebug("TDMHandle_thread_entry");
+        if(m_dma_info->startsec[0]<=savetime)
+        {
+            storeflag[0] = 1;
+            m_dma_info->startsec[0]+=m_dma_info->params.index_sample.interval;
+        }
+        if(m_dma_info->startsec[1]<=savetime)
+        {
+            storeflag[1] = 1;
+            m_dma_info->checktime = savetime;
+            m_waveinfo.wavenamenh = m_JSONHandle.GetSaveFileNameP(1, 0, savetime);
+            m_waveinfo.wavenamenl = m_JSONHandle.GetSaveFileNameP(2, 0, savetime);
+            m_dma_info->startsec[1]+=m_dma_info->params.high_sample.interval;
+        }
+        if(m_dma_info->startsec[3]<=savetime)
+        {
+            storeflag[3] = 1;
+            m_dma_info->checktime = savetime;
+            m_waveinfo.wavenamel = m_JSONHandle.GetSaveFileNameP(3, 0, savetime);
+            m_dma_info->startsec[3]+=m_dma_info->params.long_sample.interval;
+        }
         for(int i=0;i<IEPECOUNT;i++)
         {
-            int all = 25*2048;
+            int all = TMD_AQUIST_LENGTH*2048;
+            if(m_dma_info->ChDataType[i]==0 && storeflag[0])
+            {
+
+            }
             if(m_dma_info->ChDataType[i]==1)
             {
                 double dc = 0;
@@ -2098,7 +2158,92 @@ void *DmaAndAdHandle::TDMHandle_thread_entry(void * arg)
 
                 KeyPhaseResult r = KeyPhaseAnalyzer::analyze(in, 25600, 0.3f);
                 qDebug() << "转速(r/min):" << r.rpm;
+                if(r.rpm>m_dma_info->triggerAcqValue[i]&&(triggerflag == 0))
+                {
+                    if(m_dma_info->lasttriggertime[i]<=savetime)
+                    {
+                        triggerflag = 1;
+                        m_dma_info->lasttriggertime[i] = savetime;
+                        catchlen[0] = m_dma_info->params.high_sample.len;
+                        while(m_JSONHandle.get_partation_percent(FREQ_DIR)<0.1)
+                            m_JSONHandle.rm_oldest_day_file();
+                        QDateTime currentDateTime = QDateTime::currentDateTime();
+                        midtime = currentDateTime.toString("yyyyMMdd_hhmmsszzz");
+                        m_waveinfo.midname = QString("%1%2/%3").arg(FREQ_DIR).arg(SAVE_FOLDER).arg(midtime);
+                        QString fileName = currentDateTime.toString("yyyyMMdd_hhmmsszzz'BH'");
+                        m_waveinfo.wavename = QString("%1%2/%3%4").arg(FREQ_DIR).arg(SAVE_FOLDER).arg(fileName).arg(0);
+                    }
+                }
             }
+        }
+        if(triggerflag == 1)
+        {
+            while(catchlen[0]>0)
+            {
+                int copylen = 0;
+                int k = 0;
+                if(catchlen[0]<blocklen)
+                {
+                    copylen = catchlen[0];
+                    k = (catchlen[0]+2047)/2048;
+                }
+                else
+                {
+                    k = TMD_AQUIST_LENGTH;
+                    copylen = blocklen;
+                }
+                for(int i=0;i<k;i++)
+                {
+                    for(int j=0;j<IEPECOUNT;j++)
+                    {
+                        QJsonObject obj;
+                        obj.insert("Id", 0);
+                        //qDebug("get len:%d,length:%d,count:%d,all:%d,index:%d",dma_info->record_len,length,count,count*IEPECOUNT*2,index);
+                        obj.insert("PackCount", count*IEPECOUNT);
+                        obj.insert("PackIndex", index);
+                        obj.insert("ChNo", 0);
+                        obj.insert("Dir", 1);
+                        obj.insert("Code", 11);
+                        obj.insert("Time", m_time);
+                        obj.insert("PlusLength", 0);
+                        obj.insert("Freq", static_cast<int>(m_dma_info->params.high_sample.rate));
+                        obj.insert("RPM", 0);//TODO :need to judge
+                        obj.insert("TimeMark", 0);//TODO :need to judge
+                        obj.insert("Coef", 0.000192175);//TODO :need to judge//
+                        obj.insert("Src", 0);
+                        obj.insert("IsSensor", 1);//TODO :need to judge
+                        obj.insert("zipType", mode);//0就是32位，1就是16位
+                        if(m_dma_info->acq_mode==3)
+                        obj.insert("TriggerChNo",m_triggerArray);
+                        //QByteArray byteArray(reinterpret_cast<char*>(&p_data->pdata[1024*j]),4096);
+                        QByteArray byteArray(reinterpret_cast<char*>(&m_bufp[j][2048*i]),8192);
+                        //memcpy(m_bufp[pos][i]+count*2048,p_data->pdata+2048*i,8192);
+                        //qDebug("m_length:%d,len:%d,count:%d",m_length,len,m_count);
+                        QString content = byteArray.toBase64();
+                        obj.insert("Content",content);
+                        m_baseArray.append(obj);
+                        index++;
+                    }
+                }
+                catchlen[0] = catchlen[0] - 2048*k;
+
+
+//                if(catchlen > 8192*TMD_AQUIST_LENGTH)
+//                {
+//                    if(count == 1)
+//                    {
+//                        m_JSONHandle.saveToJsonFileSplit(m_baseArray, m_waveinfo.wavename,m_waveinfo.midname,0);
+//                        m_JSONHandle.saveToJsonFileSplit(m_baseArray, m_waveinfo.wavename,m_waveinfo.midname,2);
+//                    }
+//                    else
+//                    {
+//                        if(type == 2)
+//                            m_JSONHandle.saveToJsonFileSplit(m_baseArray, m_waveinfo.wavename,m_waveinfo.midname,1);
+//                        m_JSONHandle.saveToJsonFileSplit(m_baseArray, m_waveinfo.wavename,m_waveinfo.midname,type);
+//                    }
+//                }
+            }
+            m_baseArray = QJsonArray();
         }
     }
     return NULL;
@@ -2127,7 +2272,6 @@ void *DmaAndAdHandle::WaveStore_thread_entry(void * arg)
             p_data = m_dma_info->wavebuffer->get_data();
         }
         m_storemutex.unlock();
-        //qDebug("WaveStore_thread_entry2");
         while(1)
         {
             if(index == 0)
@@ -2166,6 +2310,163 @@ void *DmaAndAdHandle::WaveStore_thread_entry(void * arg)
                     obj.insert("zipType", m_dma_info->mode);//0就是32位，1就是16位
                     if(m_dma_info->acq_mode==3)
                     obj.insert("TriggerChNo",m_triggerArray);
+                    QByteArray byteArray(reinterpret_cast<char*>(&p_data->pdata[1024*j]),4096);
+                    //qDebug("m_length:%d,len:%d,count:%d",m_length,len,m_count);
+                    QString content = byteArray.toBase64();
+                    obj.insert("Content",content);
+                    m_baseArray.append(obj);
+                    index++;
+                }
+                //qDebug("WaveStore_thread_entry6");
+                if(storemode)
+                m_JSONHandle.saveToJsonFileSplit(m_baseArray, m_waveinfo.wavename,m_waveinfo.midname,type);
+                m_dma_info->wavebuffer->put_buffer(p_data);
+                m_baseArray = QJsonArray();
+            }
+            //qDebug("WaveStore_thread_entry7");
+            p_data = m_dma_info->wavebuffer->get_data();
+        }
+        //qDebug("WaveStore_thread_entry3");
+        if(m_dma_info->acqstatus == true)
+        {
+            type = 2;
+            index = 0;
+            //qDebug("WaveStore_thread_entry4");
+            m_JSONHandle.saveToFileAcqbuf((uint8_t *)&type,1, m_waveinfo.filename,type);
+            if(storemode)
+            m_JSONHandle.saveToJsonFileSplit(m_baseArray, m_waveinfo.wavename,m_waveinfo.midname,type);
+            QString result = m_waveinfo.wavename.section('/', -1);  // -1 表示从右边开始取第一段
+            if (!l_logManager->containsWaveInfo(0)) {
+                qDebug() << "SN" << 0 << "not exists in IndexInfo, adding...";
+                if (l_logManager->addWaveInfo(0)) {
+                    qDebug() << "IndexInfo for SN" << 0 << "added successfully";
+                } else {
+                    qWarning() << "Failed to add IndexInfo for SN" << 0;
+                }
+                l_logManager->setMaxWaveRecvCount(0, 2);
+            }
+            l_logManager->addWaveRecv(0,result);
+            m_dma_info->acqstatus = false;
+        }
+    }
+    return NULL;
+}
+
+void *DmaAndAdHandle::RealStore_thread_entry(void * arg)
+{
+    int index =0;
+    char type = 0;
+    int mode;
+    char storemode = 0;
+    int IEPECOUNT = 8;
+    int clean = 0;
+    QString midtime;
+    int count = (m_dma_info->params.high_sample.len+8191)/8192;
+    if(m_dma_info->params.IEPE_count>0&&m_dma_info->params.IEPE_count<25)
+        IEPECOUNT = m_dma_info->params.IEPE_count;
+
+    AppConfig::get("Device/update", mode);
+    if((mode>>1)&0x01 == 0x01)
+        storemode = 1;
+    data_buf::s_data *p_data;
+    p_data = m_dma_info->wavebuffer->get_data();
+    SensorLogManager * l_logManager  = AppService::logManager();
+    while(1)
+    {
+        //qDebug("WaveStore_thread_entry:%d",storemode);
+        m_realstoremutex.lock();
+        while (p_data == NULL) {
+            //qDebug("WaveStore_thread_entry1");
+            m_realstorecond.wait(&m_realstoremutex);
+            p_data = m_dma_info->wavebuffer->get_data();
+            if(!m_dma_info->params.realtimeCatch)
+            {
+                m_JSONHandle.deleteFile(m_waveinfo.midname);
+                m_JSONHandle.deleteFile(m_waveinfo.wavename);
+            }
+        }
+        m_realstoremutex.unlock();
+        //qDebug("WaveStore_thread_entry2");
+        count = (m_dma_info->params.high_sample.len+8191)/8192;
+        clean = count;
+        if(index == 0)
+        {
+            if(m_dma_info->params.IEPE_count>0&&m_dma_info->params.IEPE_count<25)
+                IEPECOUNT = m_dma_info->params.IEPE_count;
+            QDateTime currentDateTime = QDateTime::currentDateTime();
+            midtime = currentDateTime.toString("yyyyMMdd_hhmmsszzz");
+            m_dma_info->checktime = currentDateTime.toSecsSinceEpoch();
+            m_time = currentDateTime.toString("yyyy-MM-dd'T'hh:mm:ss.zzz");
+            m_waveinfo.midname = QString("%1%2/%3").arg(FREQ_DIR).arg(SAVE_FOLDER).arg(midtime);
+            QString fileName = currentDateTime.toString("yyyyMMdd_hhmmsszzz'BH'");
+            m_waveinfo.wavename = QString("%1%2/%3%4").arg(FREQ_DIR).arg(SAVE_FOLDER).arg(fileName).arg(0);
+            m_dma_info->record_len = 0;
+            m_dma_info->sync_addr[0] = 1;
+        }
+        while(1)
+        {
+            if(index == 0)
+                type = 0;
+            else {
+                type = 1;
+            }
+            if(p_data == NULL)
+            {
+                break;
+            }
+            else
+            {
+                //qDebug("WaveStore_thread_entry5");
+                m_JSONHandle.saveToFileAcqbuf((unsigned char *)p_data->pdata,m_dma_info->params.size, m_waveinfo.filename,type);
+                int pkgcount = m_dma_info->count*m_dma_info->params.IEPE_count*2;
+                for(int j=0;j<m_dma_info->params.IEPE_count*2;j++)
+                {
+                    QJsonObject obj;
+                    obj.insert("Id", 0);
+                    //qDebug("get len:%d,length:%d,count:%d,all:%d,index:%d",dma_info->record_len,length,count,count*IEPECOUNT*2,index);
+                    obj.insert("PackCount", pkgcount);
+                    obj.insert("PackIndex", index);
+                    obj.insert("ChNo", 0);
+                    obj.insert("Dir", 1);
+                    obj.insert("Code", m_dma_info->type);
+                    obj.insert("Time", m_time);
+                    obj.insert("PlusLength", 0);
+                    obj.insert("Freq", m_dma_info->rate);
+                    obj.insert("RPM", 0);//TODO :need to judge
+                    obj.insert("TimeMark", 0);//TODO :need to judge
+                    obj.insert("Coef", 0.000192175);//TODO :need to judge//
+                    obj.insert("Src", 0);
+                    obj.insert("IsSensor", 1);//TODO :need to judge
+                    obj.insert("zipType", m_dma_info->mode);//0就是32位，1就是16位
+                    if(m_dma_info->acq_mode==3)
+                    obj.insert("TriggerChNo",m_triggerArray);
+                    QByteArray byteArray(reinterpret_cast<char*>(&p_data->pdata[1024*j]),4096);
+                    //qDebug("m_length:%d,len:%d,count:%d",m_length,len,m_count);
+                    QString content = byteArray.toBase64();
+                    obj.insert("Content",content);
+                    m_baseArray.append(obj);
+                    index++;
+                }
+
+                for(int j=0;j<IEPECOUNT*2;j++)
+                {
+                    QJsonObject obj;
+                    obj.insert("Id", 0);
+                    //qDebug("get len:%d,length:%d,count:%d,all:%d,index:%d",dma_info->record_len,length,count,count*IEPECOUNT*2,index);
+                    obj.insert("PackCount", count*IEPECOUNT*2);
+                    obj.insert("PackIndex", index);
+                    obj.insert("ChNo", 0);
+                    obj.insert("Dir", 1);
+                    obj.insert("Code", type);
+                    obj.insert("Time", m_time);
+                    obj.insert("PlusLength", 0);
+                    obj.insert("Freq", static_cast<int>(m_dma_info->params.high_sample.rate));
+                    obj.insert("RPM", 0);//TODO :need to judge
+                    obj.insert("TimeMark", 0);//TODO :need to judge
+                    obj.insert("Coef", 0.000192175);//TODO :need to judge//
+                    obj.insert("Src", 0);
+                    obj.insert("IsSensor", 1);//TODO :need to judge
+                    obj.insert("zipType", mode);//0就是32位，1就是16位
                     QByteArray byteArray(reinterpret_cast<char*>(&p_data->pdata[1024*j]),4096);
                     //qDebug("m_length:%d,len:%d,count:%d",m_length,len,m_count);
                     QString content = byteArray.toBase64();
@@ -2620,6 +2921,194 @@ void *DmaAndAdHandle::WavetoIndex_thread_entry(void * arg)
     return NULL;
 }
 
+#if 0
+int DmaAndAdHandle::RealtimeHandle(DMAInfo *dma_info)
+{
+    int IEPECOUNT = 8;
+    int mode=0;
+    int clean = 0;
+    fd_set input;
+    int ret = 0;
+    data_buf::s_data *p_buf;
+    struct input_event input_buf;
+    struct timeval timeout;
+    QString midtime;
+    char type = 0;
+    int count = (dma_info->params.high_sample.len+8191)/8192;
+    if(dma_info->params.IEPE_count>0&&dma_info->params.IEPE_count<25)
+        IEPECOUNT = dma_info->params.IEPE_count;
+//    m_dma_info->params.high_sample.rate;
+//    m_dma_info->params.IEPE_count;
+//    usleep(400000);
+//    clean = dma_info->params.high_sample.rate/2048;
+//    for(clean;clean>0;clean--)
+//    {
+//        flush_frame(dma_info);
+//    }
+    m_baseArray = QJsonArray();
+    CleanBufferData();
+    while(dma_info->params.realtimeCatch)
+    {
+        if(dma_info->params.SpeedChangeFlag)
+        {
+
+            dma_info->sync_addr[0] = 1;
+            m_fpgaI2c.fpga_set_rate(dma_info->spi_hndl, dma_info->params.high_sample.rate);
+            dma_info->params.SpeedChangeFlag = 0;
+//            clean = (dma_info->params.high_sample.rate+2047)/2048;
+            qDebug("pcie speed change :%d,clean:%d",dma_info->params.high_sample.rate,clean);
+//            for(clean;clean>0;clean--)
+//            {
+//                flush_frame(dma_info);
+//            }
+
+            if(dma_info->params.high_sample.rate<=5120)
+            {
+                usleep(200000);
+                clean = (dma_info->params.high_sample.rate+2047)/2048*0.5;
+            }
+            else
+            {
+                usleep(400000);
+                clean = dma_info->params.high_sample.rate/2048;
+            }
+
+            for(clean;clean>0;clean--)
+            {
+                flush_frame(dma_info);
+            }
+
+        }
+        count = (dma_info->params.high_sample.len+8191)/8192;
+        //clean = (dma_info->params.high_sample.rate+2047)/2048;
+        //clean = dma_info->params.high_sample.rate/2048;
+        //count = clean;
+        //qDebug("clean:%d,count:%d,IEPECOUNT:%d",clean,count,IEPECOUNT);
+        clean = count;
+        QDateTime currentDateTime = QDateTime::currentDateTime();
+        midtime = currentDateTime.toString("yyyyMMdd_hhmmsszzz");
+        m_dma_info->checktime = currentDateTime.toSecsSinceEpoch();
+        m_time = currentDateTime.toString("yyyy-MM-dd'T'hh:mm:ss.zzz");
+        int index = 0;
+        m_waveinfo.midname = QString("%1%2/%3").arg(FREQ_DIR).arg(SAVE_FOLDER).arg(midtime);
+        QString fileName = currentDateTime.toString("yyyyMMdd_hhmmsszzz'BH'");
+        m_waveinfo.wavename = QString("%1%2/%3%4").arg(FREQ_DIR).arg(SAVE_FOLDER).arg(fileName).arg(0);
+//        m_waveinfo.wavename = m_JSONHandle.GetSaveFileNameP(m_dma_info->waveType, 0, m_dma_info->checktime);
+        dma_info->record_len = 0;
+        dma_info->sync_addr[0] = 1;
+
+        //while (dma_info->record_len < dma_info->params.high_sample.len)
+        while(dma_info->params.realtimeCatch)
+        {
+            while (1) {
+                while (1) {
+                    timeout.tv_sec = 15;
+                    timeout.tv_usec = 0;
+                    FD_ZERO(&input);
+                    FD_SET(dma_info->input_fd, &input);
+                    ret = select(dma_info->input_fd + 1, &input, NULL, NULL, &timeout);
+                    if (ret < 0) {
+                        qDebug("pcie select failed errno:%d",errno);
+                        if(EINTR == errno)
+                        {
+                            qDebug("select was interrupted by a signal. Retrying...");
+                            continue;
+                        }
+                        qDebug("pcie select failed\n");
+                        return -1;
+                    } else if (ret == 0) {
+                        qDebug("pcie select timeout\n");
+                        continue;
+                    } else {
+                        break;
+                    }
+                }
+
+                ret = read(dma_info->input_fd, &input_buf, sizeof(struct input_event));
+                if (ret < 0) {
+                    return -1;
+                } else if (input_buf.type != 0) {
+                    break;
+                } else {
+                }
+            }
+
+            p_buf = dma_info->wavebuffer->get_buffer();
+            if(p_buf==NULL)
+            {
+                while(1)
+                {
+                    qDebug("!!!!!!!!!!!!!!!wave rbuffer is full\n");
+                    usleep(50);
+                    p_buf = dma_info->wavebuffer->get_buffer();
+                    if(p_buf!=NULL)
+                        break;
+                }
+
+            }
+            neon_copy((unsigned char *)p_buf->pdata, (unsigned char *)dma_info->vir_addr, dma_info->params.size);
+            dma_info->sync_addr[0] = 1;
+            //dma_info->record_len += 8192;
+            p_buf->data_len = dma_info->params.size;
+            dma_info->wavebuffer->put_data(p_buf);
+            m_realstoremutex.lock();
+            m_realstorecond.wakeOne();
+            m_realstoremutex.unlock();
+
+
+            for(int j=0;j<IEPECOUNT*2;j++)
+            {
+                QJsonObject obj;
+                obj.insert("Id", 0);
+                //qDebug("get len:%d,length:%d,count:%d,all:%d,index:%d",dma_info->record_len,length,count,count*IEPECOUNT*2,index);
+                obj.insert("PackCount", count*IEPECOUNT*2);
+                obj.insert("PackIndex", index);
+                obj.insert("ChNo", 0);
+                obj.insert("Dir", 1);
+                obj.insert("Code", type);
+                obj.insert("Time", m_time);
+                obj.insert("PlusLength", 0);
+                obj.insert("Freq", static_cast<int>(dma_info->params.high_sample.rate));
+                obj.insert("RPM", 0);//TODO :need to judge
+                obj.insert("TimeMark", 0);//TODO :need to judge
+                obj.insert("Coef", 0.000192175);//TODO :need to judge//
+                obj.insert("Src", 0);
+                obj.insert("IsSensor", 1);//TODO :need to judge
+                obj.insert("zipType", mode);//0就是32位，1就是16位
+                QByteArray byteArray(reinterpret_cast<char*>(&r_buffer[1024*j]),4096);
+                //qDebug("m_length:%d,len:%d,count:%d",m_length,len,m_count);
+                QString content = byteArray.toBase64();
+                obj.insert("Content",content);
+                m_baseArray.append(obj);
+                index++;
+            }
+            clean--;
+            //qDebug("clean:%d,index:%d",clean,index);
+            if(clean == 0)
+                type = 2;
+            else if(clean == count-1)
+                type = 0;
+            else
+                type = 1;
+            if(count == 1)
+            {
+                m_JSONHandle.saveToJsonFileSplit(m_baseArray, m_waveinfo.wavename,m_waveinfo.midname,0);
+                m_JSONHandle.saveToJsonFileSplit(m_baseArray, m_waveinfo.wavename,m_waveinfo.midname,2);
+            }
+            else
+            {
+                if(type == 2)
+                    m_JSONHandle.saveToJsonFileSplit(m_baseArray, m_waveinfo.wavename,m_waveinfo.midname,1);
+                m_JSONHandle.saveToJsonFileSplit(m_baseArray, m_waveinfo.wavename,m_waveinfo.midname,type);
+            }
+            m_baseArray = QJsonArray();
+        }
+    }
+    return 0;
+}
+#endif
+
+#if 1
 int DmaAndAdHandle::RealtimeHandle(DMAInfo *dma_info)
 {
     int IEPECOUNT = 8;
@@ -2631,7 +3120,7 @@ int DmaAndAdHandle::RealtimeHandle(DMAInfo *dma_info)
     struct timeval timeout;
     QString midtime;
     char type = 0;
-    int count = 0;
+    int count = (dma_info->params.high_sample.len+8191)/8192;
     if(dma_info->params.IEPE_count>0&&dma_info->params.IEPE_count<25)
         IEPECOUNT = dma_info->params.IEPE_count;
 //    m_dma_info->params.high_sample.rate;
@@ -2646,27 +3135,45 @@ int DmaAndAdHandle::RealtimeHandle(DMAInfo *dma_info)
     {
         if(dma_info->params.SpeedChangeFlag)
         {
+            dma_info->sync_addr[0] = 1;
+            qDebug("pcie speed change :%d,clean:%d",dma_info->params.high_sample.rate,clean);
             m_fpgaI2c.fpga_set_rate(dma_info->spi_hndl, dma_info->params.high_sample.rate);
             dma_info->params.SpeedChangeFlag = 0;
-            usleep(400000);
-            clean = (dma_info->params.high_sample.rate+2047)/2048;
+            if(dma_info->params.high_sample.rate<=5120)
+            {
+                usleep(200000);
+                clean = (dma_info->params.high_sample.rate+2047)/2048*0.5;
+            }
+            else
+            {
+                usleep(400000);
+                clean = dma_info->params.high_sample.rate/2048;
+            }
             for(clean;clean>0;clean--)
             {
                 flush_frame(dma_info);
             }
         }
-        clean = (dma_info->params.high_sample.rate+2047)/2048;
         //clean = dma_info->params.high_sample.rate/2048;
-        count = clean;
-        qDebug("clean:%d,count:%d,IEPECOUNT:%d",clean,count,IEPECOUNT);
+        //clean = (dma_info->params.high_sample.rate+2047)/2048;
+        count = (dma_info->params.high_sample.len+8191)/8192;
+        clean = count;
+        //qDebug("clean:%d,count:%d,IEPECOUNT:%d",clean,count,IEPECOUNT);
         QDateTime currentDateTime = QDateTime::currentDateTime();
         midtime = currentDateTime.toString("yyyyMMdd_hhmmsszzz");
         m_dma_info->checktime = currentDateTime.toSecsSinceEpoch();
-        m_time = currentDateTime.toString("yyyy-MM-dd'T'hh:mm:ss");
+        m_time = currentDateTime.toString("yyyy-MM-dd'T'hh:mm:ss.zzz");
         int index = 0;
+        while(m_JSONHandle.get_partation_percent(FREQ_DIR)<0.1)
+            m_JSONHandle.rm_oldest_day_file();
         m_waveinfo.midname = QString("%1%2/%3").arg(FREQ_DIR).arg(SAVE_FOLDER).arg(midtime);
-        m_waveinfo.wavename = m_JSONHandle.GetSaveFileNameP(m_dma_info->waveType, 0, m_dma_info->checktime);
-        while(clean>0)
+        QString fileName = currentDateTime.toString("yyyyMMdd_hhmmsszzz'BH'");
+        m_waveinfo.wavename = QString("%1%2/%3%4").arg(FREQ_DIR).arg(SAVE_FOLDER).arg(fileName).arg(0);
+//        m_waveinfo.wavename = m_JSONHandle.GetSaveFileNameP(m_dma_info->waveType, 0, m_dma_info->checktime);
+        dma_info->record_len = 0;
+        dma_info->sync_addr[0] = 1;
+        //while(clean>0)
+        while (dma_info->record_len < dma_info->params.high_sample.len)
         {
             while (1) {
                 while (1) {
@@ -2702,7 +3209,8 @@ int DmaAndAdHandle::RealtimeHandle(DMAInfo *dma_info)
             }
             neon_copy((unsigned char *)r_buffer, (unsigned char *)dma_info->vir_addr, dma_info->params.size);
             dma_info->sync_addr[0] = 1;
-            dma_info->record_len += dma_info->params.size/32;
+            dma_info->record_len += 8192;
+            //dma_info->record_len += dma_info->params.size/32;
             for(int j=0;j<IEPECOUNT*2;j++)
             {
                 QJsonObject obj;
@@ -2730,7 +3238,7 @@ int DmaAndAdHandle::RealtimeHandle(DMAInfo *dma_info)
                 index++;
             }
             clean--;
-            qDebug("clean:%d,index:%d",clean,index);
+           // qDebug("clean:%d,index:%d",clean,index);
             if(clean == 0)
                 type = 2;
             else if(clean == count-1)
@@ -2748,12 +3256,15 @@ int DmaAndAdHandle::RealtimeHandle(DMAInfo *dma_info)
                     m_JSONHandle.saveToJsonFileSplit(m_baseArray, m_waveinfo.wavename,m_waveinfo.midname,1);
                 m_JSONHandle.saveToJsonFileSplit(m_baseArray, m_waveinfo.wavename,m_waveinfo.midname,type);
             }
+//            if(type == 2)
+//                m_JSONHandle.saveToJsonFileSplit(m_baseArray, m_waveinfo.wavename,m_waveinfo.midname,1);
+//            m_JSONHandle.saveToJsonFileSplit(m_baseArray, m_waveinfo.wavename,m_waveinfo.midname,type);
             m_baseArray = QJsonArray();
         }
     }
     return 0;
 }
-
+#endif
 
 int DmaAndAdHandle::TriaggerHandle(DMAInfo *dma_info, int *triggerflag)
 {
@@ -3012,6 +3523,8 @@ int DmaAndAdHandle::TDMHandle(DMAInfo *dma_info, int *triggerflag)
                 }
             }
             p_buf = dma_info->wavebuffer->get_buffer();
+            qint64 time_catch = QDateTime::currentSecsSinceEpoch();
+            //p_buf->time_stamp = QDateTime::currentSecsSinceEpoch();//QDateTime::currentDateTime().toSecsSinceEpoch();
             if(p_buf==NULL)
             {
                 while(1)
@@ -3028,7 +3541,7 @@ int DmaAndAdHandle::TDMHandle(DMAInfo *dma_info, int *triggerflag)
             dma_info->sync_addr[0] = 1;
             dma_info->record_len += dma_info->params.size/32;
             p_buf->data_len = dma_info->params.size;
-            dma_info->wavebuffer->put_data(p_buf);
+            dma_info->wavebuffer->put_data(p_buf,&time_catch);
             m_storemutex.lock();
             m_storecond.wakeOne();
             m_storemutex.unlock();
@@ -3206,7 +3719,7 @@ int DmaAndAdHandle::DmaHandle()
         }
         if(m_dma_info->acq_mode==4)
         {
-            m_dma_info->params.SpeedChangeFlag = 1;
+            //m_dma_info->params.SpeedChangeFlag = 1;
             m_dma_info->waveType = 1;
             RealtimeHandle(m_dma_info);
         }

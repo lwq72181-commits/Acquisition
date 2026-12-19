@@ -56,7 +56,6 @@ m_mqttClient(new QMqttClient())
 //    connect(m_handle, SIGNAL(resultReady(int)), this, SLOT(handleResults(int)));
     //启动线程
     m_UploadThread.start();
-
 }
 
 void QmqttClient::close()
@@ -632,7 +631,7 @@ void QmqttClient::on_messageReceived(const QByteArray &message, const QMqttTopic
                         if(waiting_function(15,&m_localPara)==0)
                         {
                             m_localPara.loop = 1;
-                            emit operate(m_mqttClient,&m_sysparam, &m_localPara, m_adhanle);
+                            emit operate(m_mqttClient,&m_sysparam, &m_localPara, m_adhanle,m_dma_info);
                             qDebug("UploadPeriod:%d\n",m_sysparam.UploadPeriod);
                             //reconnect(m_sysparam.UploadPeriod);
                         }
@@ -991,12 +990,12 @@ void QmqttClient::on_messageReceived(const QByteArray &message, const QMqttTopic
                             m_slave[i].addr_start = json["RegAddr"].toInt();
                         }
                         int reglen = json["DataLength"].toInt();
-                        if(m_slave[i].addr_length != reglen && reglen>0)
+                        if((m_slave[i].addr_length*2) != reglen && reglen>0)
                         {
                             flagchange = 1;
                             //delete[] static_cast<char*>(m_slave[i].buf);
                             //m_slave[i].buf = new char[reglen];
-                            m_slave[i].addr_length = reglen;
+                            m_slave[i].addr_length = reglen/2;
                         }
                         int funcode = json["FunCode"].toInt();
                         if(m_slave[i].function_code != funcode && funcode>=0)
@@ -1083,7 +1082,7 @@ void QmqttClient::on_messageReceived(const QByteArray &message, const QMqttTopic
                 if(m_localPara.loop == 0)
                 {
                     m_localPara.loop = 1;
-                    emit operate(m_mqttClient,&m_sysparam, &m_localPara, m_adhanle);
+                    emit operate(m_mqttClient,&m_sysparam, &m_localPara, m_adhanle,m_dma_info);
                     qDebug("UploadPeriod:%d\n",m_sysparam.UploadPeriod);
                     //reconnect(m_sysparam.UploadPeriod);
                 }
@@ -1248,8 +1247,17 @@ void QmqttClient::on_messageReceived(const QByteArray &message, const QMqttTopic
             SetSysTimeLocal(parts[0]);
             m_sysparam.IndexPeriod = 1;
             if(json.contains("SampleRate"))
-            m_dma_info->params.high_sample.rate = json["SampleRate"].toInt();
+            {
+                int rate = json["SampleRate"].toInt();
+                if(m_dma_info->params.high_sample.rate!=rate)
+                {
+                    m_dma_info->params.high_sample.rate = rate;
+                    m_dma_info->params.SpeedChangeFlag = 1;
+                }
+            }
 
+            if(json.contains("Length"))
+            m_dma_info->params.high_sample.len = json["Length"].toInt();
             if(json.contains("ChNo"))
             m_dma_info->params.IEPE_count = json["ChNo"].toInt();
             m_sysparam.CollectType = 4;
