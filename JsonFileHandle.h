@@ -23,7 +23,7 @@ public:
     bool deleteFile(const QString &filePath);
     float get_partation_percent(char * partation);
     QString GetSaveFileName(int flag,int channel);
-    QString GetSaveFileNameP(int flag,int channel,int sec);
+    QString GetSaveFileNameP(int flag,int channel,qint64 sec);
     QString GetSaveFileNameUartP(int flag,int channel,int sec);
     QString GetSaveFileNameTestP(int flag,int channel,int sec);
     QString GetSaveFileNameTestPTime(int flag,int channel,QString &time);

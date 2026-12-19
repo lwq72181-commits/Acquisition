@@ -347,6 +347,7 @@ struct TriggerInfo
     int chn;
     float threshold;
     uint8_t collectMode;
+    uint8_t collectType;
     uint8_t collectDelay;
     uint8_t installationMethod;
 };
@@ -369,7 +370,8 @@ struct DMAInfo {
     char        link[24];
     float       temp[24];
     float       ansig[8];
-    float       triggerAcqValue[24][20];
+    //float       triggerAcqValue[24][20];
+    float       triggerAcqValue[24];
     float       pulse[5];
 
     struct ad713x_dev *pAD713xDev[16];
@@ -436,6 +438,7 @@ struct BLindex
 #define POLYNOMIAL_CRC8 0x8B  // CRC-8 polynomial: x^8 + x^2 + x + 1
 #define LOG_PATH "/userdata/etc/sensor_data.json"
 #define MAX_BLUETOOTH_LENGTH 150//230
+#define TMD_AQUIST_LENGTH 25
 
 enum CheckResult {
     Success,            // IP 可达，端口开放
@@ -1259,6 +1262,9 @@ struct WaveParam{
     QString filename;
     QString midname;
     QString wavename;
+    QString wavenamenh;
+    QString wavenamenl;
+    QString wavenamel;
     FILE        *fd;
 };
 

@@ -2,6 +2,7 @@
 #include <pthread.h>
 #include <sys/time.h>
 #include <math.h>
+#include <QTime>
 #include "ring_buffer.h"
 
 //data_buf wav_rcv_buffer (700);
@@ -96,7 +97,7 @@ data_buf::s_data *data_buf::get_data ()
     return p_s_data;
 }
 
-void data_buf::put_data (data_buf::s_data *pdata, struct timeval *stamp)
+void data_buf::put_data (data_buf::s_data *pdata, qint64 *stamp)//struct timeval *stamp)
 {
     pthread_mutex_lock (&mutex);
 
@@ -110,7 +111,8 @@ void data_buf::put_data (data_buf::s_data *pdata, struct timeval *stamp)
 
         if (NULL == stamp)
         {
-            gettimeofday (&data[write_index]->time_stamp, NULL);
+            //gettimeofday (&data[write_index]->time_stamp, NULL);
+            data[write_index]->time_stamp = QDateTime::currentSecsSinceEpoch();
         }
         else
         {

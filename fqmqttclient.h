@@ -92,7 +92,7 @@ public slots:
     void setUpdateInfo();
 signals:
     // 发送信号触发线程
-    void operate(QMqttClient*, FRESysParam*, CollectPara*, AdcHandle*);
+    void operate(QMqttClient*, FRESysParam*, CollectPara*, AdcHandle*, DMAInfo *);
     //void operate(QMqttClient*, FRESysParam*, CollectPara*, AdcHandle*,TCPParam *);
     void updateHttp(const HttpUpgradeInfo &info);
     void setLedTime(int set);

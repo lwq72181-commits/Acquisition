@@ -43,12 +43,13 @@ private:
     JSONFileHandle m_JSONHandle;
     QString m_waveName;
     QString m_LwaveName;
+    DMAInfo *m_dma_info;
     bool m_sendwflag;
     bool m_sendlflag;
     TCPParam *m_param;
 public slots:
      // doWork定义了线程要执行的操作
-    void dowork(QMqttClient* mqttClient, FRESysParam* localPara, CollectPara* localColect,AdcHandle* adhanle_l);
+    void dowork(QMqttClient* mqttClient, FRESysParam* localPara, CollectPara* localColect,AdcHandle* adhanle_l,DMAInfo *dma_info);
 // 线程完成工作时发送的信号
 signals:
     void resultReady(const int result);

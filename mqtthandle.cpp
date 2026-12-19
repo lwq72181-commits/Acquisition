@@ -635,6 +635,410 @@ int mqtthandle::sendStoredWave(CollectPara* localColect, FRESysParam* localPara,
     QJsonObject obj;
     QJsonArray baseArray;
     QString fileName;
+    QString midtime;
+    int ret = 0;
+    int count = 0;
+    int timeout = 0;
+    int select = 0;
+    if(flag == 1)
+        select = 2;
+    else
+        select = 1;
+    int wait = 0;
+#if 1
+    //QmqttClient *mqtt = AppService::mqttService();
+    SensorLogManager * l_logManager  = AppService::logManager();
+//    QDateTime currentDateTime = QDateTime::currentDateTime();
+//    midtime = currentDateTime.toString("yyyyMMdd_hhmmsszzz");
+//    qDebug("t1:%s",qPrintable(midtime));
+    while(m_JSONHandle.GetLastFileName(fileName, select)==0)
+    {
+//        currentDateTime = QDateTime::currentDateTime();
+//        midtime = currentDateTime.toString("yyyyMMdd_hhmmsszzz");
+//        qDebug("t2:%s",qPrintable(midtime));
+        if(m_dma_info->acq_mode!=4)
+        {
+            if(select == 1)
+            {
+                if(m_sendwflag==1)
+                {
+                    fileName = m_waveName;
+                }
+                else
+                {
+                    m_waveName = fileName;
+                }
+            }
+            else if(select == 2)
+            {
+                if(m_sendlflag==1)
+                {
+                    fileName = m_LwaveName;
+                }
+                else
+                {
+                    m_LwaveName = fileName;
+                }
+            }
+        }
+        qDebug("get stored wave file name:%s",qPrintable(fileName));
+        baseArray = m_JSONHandle.loadArrayFromJsonFile(fileName);
+        if(baseArray.isEmpty())
+        {
+            if(m_dma_info->acq_mode!=4)
+            {
+                qDebug("file formate error need to delete");
+                if (!l_logManager->containsWaveInfo(0)) {
+                    qDebug() << "SN" << 0 << "not exists in WaveInfo, adding...";
+                    if (l_logManager->addWaveInfo(0)) {
+                        qDebug() << "WaveInfo for SN" << 0 << "added successfully";
+                    } else {
+                        qWarning() << "Failed to add WaveInfo for SN" << 0;
+                    }
+                    l_logManager->setMaxWaveSendCount(0, 5);
+                }
+                QString result = fileName.section('/', -1);
+                l_logManager->addWaveSend(0,result);
+            }
+            m_JSONHandle.deleteFile(fileName);
+            if(m_dma_info->acq_mode!=4)
+            {
+                if(select == 1)
+                    m_sendwflag = 0;
+                else if(select == 2)
+                    m_sendlflag = 0;
+
+            }
+            continue;
+        }
+//        currentDateTime = QDateTime::currentDateTime();
+//        midtime = currentDateTime.toString("yyyyMMdd_hhmmsszzz");
+//        qDebug("t3:%s",qPrintable(midtime));
+        ret++;
+        localColect->reupload.clear();
+        localColect->waverecved = 0;
+
+        QString topic;
+        topic = QString("%1/IsWaveDataResume/%2").arg(m_uploadTopic).arg(localColect->messageid);
+        qDebug("send topic:%s\n",topic.toUtf8().constData());
+        QJsonObject fileinfo;
+        //QString result = fileName.split('/').last();
+        QString result = fileName.section('/', -1);  // -1 表示从右边开始取第一段
+        fileinfo.insert("WaveName", result);
+        QJsonValue nameobj = fileinfo.value("WaveName");
+        do
+        {
+            if(localColect->mqttopen)
+            {
+                pthread_mutex_lock(&localColect->mutex);
+                localColect->condition = 0;
+                pthread_mutex_unlock(&localColect->mutex);
+                emit sendsig(topic, fileinfo,0);
+                qDebug("send date:%s\n",nameobj.toString().toUtf8().constData());
+                if(m_dma_info->acq_mode==4)
+                    wait = 5;
+                else
+                    wait = 30;
+                if(waiting_function(wait,localColect)==0)
+                {
+                    break;
+                }
+                else
+                {
+                    qDebug("wait topic timeout :%d",wait);
+                    timeout =1;
+                }
+                //mqtt->sendMqMessage(topic, obj,0);
+                break;
+            }
+            else
+            {
+                QThread::sleep(1);
+                count++;
+                if(count>15)
+                {
+                    count = 0;
+                    timeout =1;
+                    break;
+                }
+            }
+
+        }while(1);
+        if(m_dma_info->acq_mode!=4)
+        {
+            if(timeout == 1)
+            {
+                if(select == 1)
+                    m_sendwflag = 1;
+                else if(select == 2)
+                    m_sendlflag = 1;
+                break;
+            }
+        }
+//        currentDateTime = QDateTime::currentDateTime();
+//        midtime = currentDateTime.toString("yyyyMMdd_hhmmsszzz");
+//        qDebug("t4:%s",qPrintable(midtime));
+//        qDebug("reupload.size:%d,isresume:%d\n",localColect->reupload.size(),localColect->IsResume);
+        if(localColect->reupload.size()==0&&localColect->IsResume)
+        {
+            localColect->messageid++;
+            if(m_dma_info->acq_mode!=4)
+            {
+                if(select == 1)
+                    m_sendwflag = 0;
+                else if(select == 2)
+                    m_sendlflag = 0;
+                if (!l_logManager->containsWaveInfo(0)) {
+                    qDebug() << "SN" << 0 << "not exists in WaveInfo, adding...";
+                    if (l_logManager->addWaveInfo(0)) {
+                        qDebug() << "WaveInfo for SN" << 0 << "added successfully";
+                    } else {
+                        qWarning() << "Failed to add WaveInfo for SN" << 0;
+                    }
+                    l_logManager->setMaxWaveSendCount(0, 5);
+                }
+                QString result = fileName.section('/', -1);
+                l_logManager->addWaveSend(0,result);
+            }
+            m_JSONHandle.deleteFile(fileName);
+            continue;
+        }
+//        currentDateTime = QDateTime::currentDateTime();
+//        midtime = currentDateTime.toString("yyyyMMdd_hhmmsszzz");
+//        qDebug("t5:%s",qPrintable(midtime));
+        if(localColect->reupload.size()==0&&(!localColect->IsResume))
+        {
+            topic = QString("%1/WaveData/%2").arg(m_uploadTopic).arg(localColect->messageid);
+            //qDebug("send topic:%s\n",topic.toUtf8().constData());
+            for (int i = 0; i < baseArray.count(); i++)
+            {
+                pthread_mutex_lock(&localColect->mutex);
+                localColect->condition = 0;
+                pthread_mutex_unlock(&localColect->mutex);
+
+                QJsonValue value = baseArray.at(i);
+                if(value.isObject())
+                {
+                    //const QJsonObject &obj = value.toObject();
+                    obj = value.toObject();
+                    if(obj.contains("Id"))
+                    {
+                        obj.insert("Id", localColect->messageid);
+                        //obj["Id"] = localColect->messageid;
+                    }
+                    count = 0;
+                    do
+                    {
+                        if(localColect->mqttopen)
+                        {
+//                            if(i==baseArray.count()-1)
+//                                QThread::usleep(100000);
+                            localColect->conditionsend = 0;
+                            emit sendsig(topic, obj,0);
+                            if(m_dma_info->acq_mode==4)
+                                wait = 5;
+                            else
+                                wait = 120;
+                            if(waiting_functionsend(wait,localColect)==0)
+                            {
+                                break;
+                            }
+                            else
+                            {
+                                qDebug("wait date timeout :%d",wait);
+                                timeout =1;
+                            }
+                            break;
+                        }
+                        else
+                        {
+                            QThread::sleep(1);
+                            count++;
+                            if(count>5)
+                            {
+                                count = 0;
+                                timeout =1;
+                                break;
+                            }
+                        }
+
+                    }while(1);
+                }
+                if(timeout ==1 )
+                    break;
+            }
+        }
+        if(m_dma_info->acq_mode!=4)
+        {
+            if(timeout == 1 )
+            {
+                if(select == 1)
+                    m_sendwflag = 1;
+                else if(select == 2)
+                    m_sendlflag = 1;
+                break;
+            }
+        }
+//        currentDateTime = QDateTime::currentDateTime();
+//        midtime = currentDateTime.toString("yyyyMMdd_hhmmsszzz");
+//        qDebug("t6:%s",qPrintable(midtime));
+        topic = QString("%1/WaveData/%2").arg(m_uploadTopic).arg(localColect->messageid);
+        do
+        {
+            if(localColect->reupload.size()>0)
+            {
+                qDebug("left size:%d upload data!\n",localColect->reupload.size());
+                localColect->waverecved=0;
+                for(int k=0; k<localColect->reupload.size();k++)
+                {
+                    QJsonValue value = baseArray.at(localColect->reupload[k]);
+                    if(value.isObject())
+                    {
+                        //const QJsonObject &obj = value.toObject();
+                        obj = value.toObject();
+                        if(obj.contains("Id"))
+                        {
+                            obj.insert("Id", localColect->messageid);
+                            //obj["Id"] = localColect->messageid;
+                        }
+                    }
+                    //qDebug("send topic:%s\n",topic.toUtf8().constData());
+                    pthread_mutex_lock(&localColect->mutex);
+                    localColect->condition = 0;
+                    pthread_mutex_unlock(&localColect->mutex);
+                    count = 0;
+                    do
+                    {
+                        if(localColect->mqttopen)
+                        {
+                            emit sendsig(topic, obj,0);
+                            break;
+                        }
+                        else
+                        {
+                            QThread::sleep(1);
+                            count++;
+                            if(count>15)
+                            {
+                                count = 0;
+                                timeout =1;
+                                break;
+                            }
+                        }
+
+                    }while(1);
+                }
+                localColect->reupload.clear();
+            }
+            if(m_dma_info->acq_mode!=4)
+            {
+                if(timeout == 1 )
+                {
+                    if(select == 1)
+                        m_sendwflag = 1;
+                    else if(select == 2)
+                        m_sendlflag = 1;
+                    break;
+                }
+            }
+            if(m_dma_info->acq_mode==4)
+                wait = 5;
+            else
+                wait = 120;
+            if(waiting_function(wait,localColect)==0)
+            {
+                if(localColect->reupload.size()==0 && localColect->waverecved==1)
+                {
+                    localColect->messageid++;
+                    if(m_dma_info->acq_mode!=4)
+                    {
+                        if(select == 1)
+                            m_sendwflag = 0;
+                        else if(select == 2)
+                            m_sendlflag = 0;
+                        if (!l_logManager->containsWaveInfo(0)) {
+                            qDebug() << "SN" << 0 << "not exists in WaveInfo, adding...";
+                            if (l_logManager->addWaveInfo(0)) {
+                                qDebug() << "WaveInfo for SN" << 0 << "added successfully";
+                            } else {
+                                qWarning() << "Failed to add WaveInfo for SN" << 0;
+                            }
+                            l_logManager->setMaxWaveSendCount(0, 5);
+                        }
+                        QString result = fileName.section('/', -1);
+                        l_logManager->addWaveSend(0,result);
+                    }
+                    m_JSONHandle.deleteFile(fileName);
+                    break;
+                }
+                else if(localColect->reupload.size()>0)
+                    continue;
+                else if(localColect->topicStatus == -3)
+                {
+                    localColect->messageid++;
+                    if(m_dma_info->acq_mode!=4)
+                    {
+                        if(select == 1)
+                            m_sendwflag = 0;
+                        else if(select == 2)
+                            m_sendlflag = 0;
+                        if (!l_logManager->containsWaveInfo(0)) {
+                            qDebug() << "SN" << 0 << "not exists in WaveInfo, adding...";
+                            if (l_logManager->addWaveInfo(0)) {
+                                qDebug() << "WaveInfo for SN" << 0 << "added successfully";
+                            } else {
+                                qWarning() << "Failed to add WaveInfo for SN" << 0;
+                            }
+                            l_logManager->setMaxWaveSendCount(0, 5);
+                        }
+                        QString result = fileName.section('/', -1);
+                        l_logManager->addWaveSend(0,result);
+                    }
+                    m_JSONHandle.deleteFile(fileName);
+                    break;
+                }
+                else
+                    break;
+            }
+            else
+            {
+                //qDebug("time out recv ask!!!");
+                qDebug("wait date1 timeout :%d",wait);
+                localColect->messageid++;
+                timeout = 1;
+                break;
+            }
+        }while(1);
+//        currentDateTime = QDateTime::currentDateTime();
+//        midtime = currentDateTime.toString("yyyyMMdd_hhmmsszzz");
+//        qDebug("t7:%s",qPrintable(midtime));
+        if(m_dma_info->acq_mode!=4)
+        {
+            if(timeout == 1)
+            {
+                if(select == 1)
+                    m_sendwflag = 1;
+                else if(select == 2)
+                    m_sendlflag = 1;
+                break;
+            }
+        }
+        if(timeout == 1)
+            break;
+    }
+#endif
+    qDebug("send stored file over!!");
+    if(timeout == 1)
+        ret = -1;
+    return ret;
+}
+#if 0
+int mqtthandle::sendStoredWave(CollectPara* localColect, FRESysParam* localPara, qint64 *startsec, int flag)
+{
+    QJsonObject obj;
+    QJsonArray baseArray;
+    QString fileName;
+    QString midtime;
     int ret = 0;
     int count = 0;
     int timeout = 0;
@@ -651,8 +1055,14 @@ int mqtthandle::sendStoredWave(CollectPara* localColect, FRESysParam* localPara,
 #if 1
     //QmqttClient *mqtt = AppService::mqttService();
     SensorLogManager * l_logManager  = AppService::logManager();
+    QDateTime currentDateTime = QDateTime::currentDateTime();
+    midtime = currentDateTime.toString("yyyyMMdd_hhmmsszzz");
+    qDebug("t1:%s",qPrintable(midtime));
     while(m_JSONHandle.GetLastFileName(fileName, select)==0)
     {
+        currentDateTime = QDateTime::currentDateTime();
+        midtime = currentDateTime.toString("yyyyMMdd_hhmmsszzz");
+        qDebug("t2:%s",qPrintable(midtime));
         if(select == 1)
         {
             if(m_sendwflag==1)
@@ -698,6 +1108,9 @@ int mqtthandle::sendStoredWave(CollectPara* localColect, FRESysParam* localPara,
                 m_sendlflag = 0;
             continue;
         }
+        currentDateTime = QDateTime::currentDateTime();
+        midtime = currentDateTime.toString("yyyyMMdd_hhmmsszzz");
+        qDebug("t3:%s",qPrintable(midtime));
         ret++;
         localColect->reupload.clear();
         localColect->waverecved = 0;
@@ -747,6 +1160,9 @@ int mqtthandle::sendStoredWave(CollectPara* localColect, FRESysParam* localPara,
                 m_sendlflag = 1;
             break;
         }
+        currentDateTime = QDateTime::currentDateTime();
+        midtime = currentDateTime.toString("yyyyMMdd_hhmmsszzz");
+        qDebug("t4:%s",qPrintable(midtime));
         qDebug("reupload.size:%d,isresume:%d\n",localColect->reupload.size(),localColect->IsResume);
         if(localColect->reupload.size()==0&&localColect->IsResume)
         {
@@ -769,7 +1185,9 @@ int mqtthandle::sendStoredWave(CollectPara* localColect, FRESysParam* localPara,
             m_JSONHandle.deleteFile(fileName);
             continue;
         }
-
+        currentDateTime = QDateTime::currentDateTime();
+        midtime = currentDateTime.toString("yyyyMMdd_hhmmsszzz");
+        qDebug("t5:%s",qPrintable(midtime));
         if(localColect->reupload.size()==0&&(!localColect->IsResume))
         {
             topic = QString("%1/WaveData/%2").arg(m_uploadTopic).arg(localColect->messageid);
@@ -839,6 +1257,9 @@ int mqtthandle::sendStoredWave(CollectPara* localColect, FRESysParam* localPara,
                 m_sendlflag = 1;
             break;
         }
+        currentDateTime = QDateTime::currentDateTime();
+        midtime = currentDateTime.toString("yyyyMMdd_hhmmsszzz");
+        qDebug("t6:%s",qPrintable(midtime));
         topic = QString("%1/WaveData/%2").arg(m_uploadTopic).arg(localColect->messageid);
         do
         {
@@ -952,6 +1373,9 @@ int mqtthandle::sendStoredWave(CollectPara* localColect, FRESysParam* localPara,
                 break;
             }
         }while(1);
+        currentDateTime = QDateTime::currentDateTime();
+        midtime = currentDateTime.toString("yyyyMMdd_hhmmsszzz");
+        qDebug("t7:%s",qPrintable(midtime));
         if(timeout == 1)
         {
             if(select == 1)
@@ -967,7 +1391,7 @@ int mqtthandle::sendStoredWave(CollectPara* localColect, FRESysParam* localPara,
         ret = -1;
     return ret;
 }
-
+#endif
 int mqtthandle::sendMqttWaveData(QMqttClient* mqttClient,CollectPara* localColect, FRESysParam* localPara, int flag, qint64 *startsec)
 {
     QJsonObject obj;
@@ -1522,7 +1946,7 @@ int mqtthandle::waiting_functionsend(int timeout_seconds, CollectPara* localCole
     return ret;
 }
 
-void mqtthandle::dowork(QMqttClient* mqttClient, FRESysParam* localPara,CollectPara* localColect, AdcHandle* adhanle_l)
+void mqtthandle::dowork(QMqttClient* mqttClient, FRESysParam* localPara,CollectPara* localColect, AdcHandle* adhanle_l,DMAInfo *dma_info)
 {
     int countIndex=0;
     int countWave=0;
@@ -1531,6 +1955,7 @@ void mqtthandle::dowork(QMqttClient* mqttClient, FRESysParam* localPara,CollectP
     int status = -1;
     int ret = 0;
     m_uploadTopic = localColect->Topic;
+    m_dma_info = dma_info;
     qint64 currentSecsSinceEpoch = QDateTime::currentDateTime().toSecsSinceEpoch();
     qint64 startsec[4];
     qint64 netchecktime;

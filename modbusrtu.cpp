@@ -158,7 +158,7 @@ void modbusRTU::storeModbusIndex()
 //            printf("%x ",m_slaves[i].buf[j]);
 //        }
 //        printf("\n");
-        QByteArray byteArray(reinterpret_cast<char*>(m_slaves[i].buf),m_slaves[i].addr_length);
+        QByteArray byteArray(reinterpret_cast<char*>(m_slaves[i].buf),m_slaves[i].addr_length*2);
 //        qDebug() << "QByteArray 内容:" << byteArray;
 //        qDebug() << "Base64:" << byteArray.toBase64();
         QString content = byteArray.toBase64();

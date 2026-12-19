@@ -9,7 +9,8 @@ public:
     typedef struct {
         int data_len;
         int cnt;
-        struct timeval time_stamp; // 数据创建时间
+        //struct timeval time_stamp; // 数据创建时间
+        qint64      time_stamp;
         int *pdata;
     } s_data;
     int read_index;
@@ -67,7 +68,7 @@ public:
     void put_buffer (data_buf::s_data *pbuf);
 
     s_data *get_data (void);
-    void put_data (data_buf::s_data *pdata, struct timeval *stamp = NULL);
+    void put_data (data_buf::s_data *pdata, qint64 *stamp = NULL);//struct timeval *stamp = NULL);
     s_data * get_last_data();
     void mix_buf_data(s_data *first,s_data *second);
     void print_status();

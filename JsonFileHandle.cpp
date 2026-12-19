@@ -78,7 +78,7 @@ QString JSONFileHandle::GetSaveFileName(int flag,int channel)
     return fullname;
 }
 
-QString JSONFileHandle::GetSaveFileNameP(int flag,int channel,int sec)
+QString JSONFileHandle::GetSaveFileNameP(int flag,int channel,qint64 sec)
 {
     QString fileName;
     QDateTime currentDateTime = QDateTime::fromSecsSinceEpoch(sec);

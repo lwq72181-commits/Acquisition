@@ -53,6 +53,7 @@ public:
     emxArray_real_T *argInit_1xUnbounded_real_T();
     void *WavetoIndex_thread_entry(void * arg);
     void *WaveStore_thread_entry(void * arg);
+    void *RealStore_thread_entry(void * arg);
     void *TDMHandle_thread_entry(void * arg);
     int downsample_by_freq(const float* input, int inputSize, float inputFreq,
         float* output, float outputFreq,int mode);
@@ -64,6 +65,7 @@ public:
 private:
     static void *WavetoIndex_thread_entry_wrapper(void* obj);
     static void *WaveStore_thread_entry_wrapper(void* obj);
+    static void *RealStore_thread_entry_wrapper(void* obj);
     static void *TDMHandle_thread_entry_wrapper(void* obj);
 public:
     //data_buf *m_rbuffer;
@@ -85,8 +87,11 @@ private:
     QJsonArray m_triggerArray;
     pthread_t m_wavetoindex_thread;
     pthread_t m_waveStore_thread;
+    pthread_t m_realStore_thread;
     QMutex m_storemutex;
     QWaitCondition m_storecond;
+    QMutex m_realstoremutex;
+    QWaitCondition m_realstorecond;
     int *m_bufp[2][24];
     int m_start;
     int m_samplerate;
